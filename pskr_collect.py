@@ -317,8 +317,10 @@ class SpaceWx:
                 n = _upsert(os.path.join(BASE, 'spacewx', f'{m}.csv'), SW_FIELDS, rows)
                 if n:
                     log(f'[宇宙天気] {m}: {n}時間分を保存・更新')
+            return raw                                             # 取得したそのままの値（その時点の速報値の記録に使う）
         except Exception as e:
             log(f'[宇宙天気] 処理中にエラー: {e}')
+        return None
 
     def run(self, stop):
         while not stop.is_set():

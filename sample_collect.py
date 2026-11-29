@@ -18,7 +18,8 @@ GitHub Actions 用の「抜き取り」収集（予備実験）  第2版 2026-11
   pskr/YYYY/MM/DD/HHMM.csv.gz     … 抜き取り1回分の集計（HHMM は開始時刻。第1版は HH.csv.gz）
   pskr_rx/YYYY/MM/DD/HHMM.csv.gz  … 同じ抜き取りでの、バンドごとの日本の受信局の数
   samples_v2.csv                  … 抜き取りの開始・中央・終了時刻、受け取った秒数、報告数
-  spacewx/YYYY-MM.csv             … 宇宙天気（第1版と同じ）
+  spacewx/YYYY-MM.csv             … 宇宙天気（第1版と同じ。後から届いた値で埋め直す）
+  inputs/YYYY-MM.csv              … その時点で手に入った速報値（埋め直さない。inputs_snapshot.py）
 
   python sample_collect.py --minutes 8
 """
@@ -146,4 +147,11 @@ else:
     P.log(f'抜き取り {sid}（{hour} UTC として記録）: {sec}秒、報告 {agg.total}件、{len(rows)}組')
 
 # 宇宙天気（1回だけ取得して、まだ保存していない終わった時を書き足す）
-P.SpaceWx().fetch_once()
+raw = P.SpaceWx().fetch_once()
+
+# その時点で手に入った速報値を1行残す（後から埋め直さない。2026-11-29 追加）
+try:
+    import inputs_snapshot
+    inputs_snapshot.record(raw, sid if agg.first_arrival is not None else '')
+except Exception as e:
+    P.log(f'[速報値] 記録できませんでした: {e}')
