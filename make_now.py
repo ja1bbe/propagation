@@ -136,10 +136,12 @@ def read_rx(t0, t1):
                         continue
                     if i is None or i == JAPAN:
                         continue
-                    x = out[r['band']].setdefault(i, {'s': set(), 'ja': 0, 'snr': -99.0, 'areas': set(), 'last': st, 'times': set()})
+                    x = out[r['band']].setdefault(i, {'s': set(), 'ja': 0, 'snr': -99.0, 'areas': set(), 'last': st, 'times': set(), 'fields': set()})
                     x['s'].add(r['sample_id'])
                     x['times'].add(st)
                     x['areas'].add(r.get('ja_area'))
+                    if (r.get('dx_field') or '').strip():
+                        x['fields'].add(r['dx_field'].strip().upper())
                     if st > x['last']:
                         x['last'] = st
                     try:
@@ -241,12 +243,15 @@ for b in BANDS:
         rs = rarity(i, b)
         cand.append({'e': i, 'name': name, 'km': km, 's': len(x['s']), 'ja': x['ja'],
                      'snr': None if x['snr'] <= -99 else round(x['snr']), 'rare': rs <= RARE_MAX, 'rs': rs,
-                     'spot': bool(x.get('spot'))})
+                     'spot': bool(x.get('spot')), 'f': sorted(x['fields'])[:4],
+                     'last': x['last'].strftime('%Y-%m-%dT%H:%MZ')})
     if not cand:
         continue
     cand.sort(key=lambda c: (not c['rare'], c['rs'] if c['rare'] else 0, -c['km']))
     recent[b] = {'n': len(cand), 'top': [{k: v for k, v in c.items() if k != 'rs'} for c in cand[:TOP]],
-                 'all': sorted(c['e'] for c in cand)}   # 英語版で、訪れた局の国が受信されていたかを調べるため
+                 'all': sorted(c['e'] for c in cand),   # 英語版で、訪れた局の国が受信されていたかを調べるため
+                 # 確かな受信のすべて（dx-cluster-watch が、未交信エンティティの受信を知らせるのに使う。2026-12-02 追加）
+                 'hits': [{k: c[k] for k in ('e', 'name', 's', 'ja', 'snr', 'f', 'last', 'spot')} for c in cand]}
 
 # ---- これから3時間の見通し（過去の記録の部分）
 h0 = (now.hour + (1 if now.minute >= 30 else 0)) % 24
