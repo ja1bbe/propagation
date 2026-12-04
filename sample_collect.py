@@ -20,10 +20,12 @@ GitHub Actions 用の「抜き取り」収集（予備実験）  第2版 2026-11
   samples_v2.csv                  … 抜き取りの開始・中央・終了時刻、受け取った秒数、報告数
   spacewx/YYYY-MM.csv             … 宇宙天気（第1版と同じ。後から届いた値で埋め直す）
   inputs/YYYY-MM.csv              … その時点で手に入った速報値（埋め直さない。inputs_snapshot.py）
+  （data の外）live_calls.json     … 今回の抜き取りで日本の局が受信した相手のコールサインと周波数。
+                                     git には入れず、続く make_now.py が now.json に直近3時間分だけ載せる
 
   python sample_collect.py --minutes 8
 """
-import argparse, os, statistics, threading, time
+import argparse, json, os, statistics, threading, time
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -53,6 +55,9 @@ class SampleAgg:
         self.first_arrival = None        # 最初の報告が届いた時刻（受け取りの開始とみなす）
         self.t_min = self.t_max = None   # 報告に付いている時刻の範囲（確認用）
         self.closed = False
+        # 日本の局が受信した相手（DX 側）のコールサインと周波数。data には保存せず、make_now.py が now.json に
+        # 直近3時間分だけ載せる（2026-12-04 追加）。日本の受信局は数だけで、コールサインはどこにも書かない
+        self.calls = defaultdict(dict)   # (band, dxcc) -> {DXコール: {'hz', 'ja': set, 't'}}
 
     def add(self, m):
         now = time.time()
@@ -85,6 +90,15 @@ class SampleAgg:
                 c['snr'].append(snr)
             if d == 'RX':
                 self.rx_ja[band].add((ja or '').upper())
+                call = (dx or '').strip().upper()
+                if call and dxc:
+                    k = self.calls[(band, dxc)].setdefault(call, {'hz': None, 'ja': set(), 't': t})
+                    k['ja'].add((ja or '').upper())
+                    k['t'] = max(k['t'], t)
+                    try:
+                        k['hz'] = int(m.get('f')) or k['hz']
+                    except (TypeError, ValueError):
+                        pass
             self.total += 1
 
     def close(self):
@@ -137,6 +151,16 @@ else:
     P._append_gz(os.path.join(P.BASE, 'pskr_rx', y, mo, dd, f'{hm}.csv.gz'), SAMPLE_RX_FIELDS,
                  [{'sample_id': sid, 'hour_utc': hour, 'band': b, 'n_ja_rx': len(v)}
                   for b, v in agg.rx_ja.items()])
+
+    # 相手のコールサインと周波数（data の外に書く。git には入れず、続く make_now.py だけが読む）
+    live = {'sid': sid, 'cells': {}}
+    for (band, dxc), cs in agg.calls.items():
+        top = sorted(cs.items(), key=lambda kv: (-len(kv[1]['ja']), -kv[1]['t']))[:5]
+        live['cells'].setdefault(band, {})[str(dxc)] = [
+            {'c': c, 'khz': round(v['hz'] / 1000, 1) if v['hz'] else None, 'ja': len(v['ja']),
+             't': utc(v['t'], '%Y-%m-%dT%H:%MZ')} for c, v in top]
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live_calls.json'), 'w', encoding='utf-8') as f:
+        json.dump(live, f, ensure_ascii=False)
 
     sec = round(t_end - t_start)
     P._append(os.path.join(P.BASE, 'samples_v2.csv'), LOG_FIELDS,

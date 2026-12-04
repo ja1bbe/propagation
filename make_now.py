@@ -228,8 +228,40 @@ def credible(x, band=None, ent=None):
         return max(dark_frac((e[1], e[2]), x['last']), dark_frac((e[1], e[2]), x['last'], True)) >= 0.5
     return True
 
+# ---- 相手のコールサインと周波数（2026-12-04 追加）
+# 今回の抜き取りの live_calls.json（sample_collect.py が data の外に書く）と、前回の now.json に載せた分のうち
+# 直近3時間のものを合わせる。コールサインは now.json の hits にだけ置き、data/pskr などの記録には残さない。
+# 日本の受信局のコールサインは扱わない（局数だけ）。
+def live_calls(t_from):
+    out = {}
+    prev = load_json(OUT, {})
+    for b, v in ((prev.get('recent') or {}).get('bands') or {}).items():
+        for h in v.get('hits') or []:
+            for c in h.get('calls') or []:
+                out.setdefault((b, h.get('e')), {})[c['c']] = c
+    cur = load_json(os.path.join(ROOT, 'live_calls.json'), {})
+    st = sample_time(cur.get('sid', ''))
+    if st and now - st < timedelta(minutes=40):
+        for b, cells in (cur.get('cells') or {}).items():
+            for dxc, cs in cells.items():
+                try:
+                    i = adif.get(int(dxc))
+                except ValueError:
+                    continue
+                if i is None:
+                    continue
+                for c in cs:
+                    old = out.setdefault((b, i), {}).get(c['c'])
+                    if not old or c['t'] >= old['t'] or c['ja'] > old.get('ja', 0):
+                        out[(b, i)][c['c']] = {**c, 'ja': max(c['ja'], (old or {}).get('ja', 0)),
+                                               't': max(c['t'], (old or {}).get('t', ''))}
+    lim = t_from.strftime('%Y-%m-%dT%H:%MZ')
+    return {k: sorted((c for c in d.values() if c.get('t', '') >= lim), key=lambda c: (c['t'], c['ja']), reverse=True)[:3]
+            for k, d in out.items()}
+
 # ---- 直近3時間
 t_from = now - timedelta(hours=3)
+CALLS = live_calls(t_from)
 rx, nsamp = read_rx(t_from, now)
 recent = {}
 for b in BANDS:
@@ -244,14 +276,16 @@ for b in BANDS:
         cand.append({'e': i, 'name': name, 'km': km, 's': len(x['s']), 'ja': x['ja'],
                      'snr': None if x['snr'] <= -99 else round(x['snr']), 'rare': rs <= RARE_MAX, 'rs': rs,
                      'spot': bool(x.get('spot')), 'f': sorted(x['fields'])[:4],
-                     'last': x['last'].strftime('%Y-%m-%dT%H:%MZ')})
+                     'last': x['last'].strftime('%Y-%m-%dT%H:%MZ'), 'calls': CALLS.get((b, i), [])})
     if not cand:
         continue
     cand.sort(key=lambda c: (not c['rare'], c['rs'] if c['rare'] else 0, -c['km']))
-    recent[b] = {'n': len(cand), 'top': [{k: v for k, v in c.items() if k != 'rs'} for c in cand[:TOP]],
+    recent[b] = {'n': len(cand), 'top': [{k: v for k, v in c.items() if k not in ('rs', 'calls')} for c in cand[:TOP]],
                  'all': sorted(c['e'] for c in cand),   # 英語版で、訪れた局の国が受信されていたかを調べるため
                  # 確かな受信のすべて（dx-cluster-watch が、未交信エンティティの受信を知らせるのに使う。2026-12-02 追加）
-                 'hits': [{k: c[k] for k in ('e', 'name', 's', 'ja', 'snr', 'f', 'last', 'spot')} for c in cand]}
+                 # calls：相手のコールサインと周波数（kHz、信号そのものの周波数）。直近3時間・最大3局（2026-12-04 追加）
+                 'hits': [{k: c[k] for k in ('e', 'name', 's', 'ja', 'snr', 'f', 'last', 'spot', 'calls') if k != 'calls' or c[k]}
+                          for c in cand]}
 
 # ---- これから3時間の見通し（過去の記録の部分）
 h0 = (now.hour + (1 if now.minute >= 30 else 0)) % 24
