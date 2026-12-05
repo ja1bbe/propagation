@@ -20,6 +20,8 @@ GitHub Actions 用の「抜き取り」収集（予備実験）  第2版 2026-11
   samples_v2.csv                  … 抜き取りの開始・中央・終了時刻、受け取った秒数、報告数
   spacewx/YYYY-MM.csv             … 宇宙天気（第1版と同じ。後から届いた値で埋め直す）
   inputs/YYYY-MM.csv              … その時点で手に入った速報値（埋め直さない。inputs_snapshot.py）
+  own/YYYY-MM.csv                 … JA1BBE の電波を海外の局が受信した報告（届く強さの見込みの確かめ用。2026-12-05 追加）
+                                     受信局のコールサインは残さず、グリッドの4文字・エンティティ・SNR だけ
   （data の外）live_calls.json     … 今回の抜き取りで日本の局が受信した相手のコールサインと周波数。
                                      git には入れず、続く make_now.py が now.json に直近3時間分だけ載せる
 
@@ -35,6 +37,8 @@ import pskr_collect as P
 SAMPLE_FIELDS = ['sample_id', 'hour_utc', 'dir', 'band', 'mode', 'ja_area', 'dx_dxcc', 'dx_field',
                  'n_reports', 'n_dx', 'n_ja', 'snr_med', 'snr_p90']
 SAMPLE_RX_FIELDS = ['sample_id', 'hour_utc', 'band', 'n_ja_rx']
+OWN_FIELDS = ['sample_id', 'time_utc', 'call', 'tx_grid', 'band', 'mode', 'khz', 'rx_dxcc', 'rx_grid4', 'snr']
+OWN_CALLS = {c.strip().upper() for c in os.environ.get('OWN_CALLS', 'JA1BBE').split(',') if c.strip()}
 LOG_FIELDS = ['sample_id', 'hour_utc', 'start_utc', 'mid_utc', 'end_utc', 'listen_seconds',
               'reports', 'report_t_min_utc', 'report_t_max_utc', 'version']
 VERSION = 2
@@ -58,6 +62,7 @@ class SampleAgg:
         # 日本の局が受信した相手（DX 側）のコールサインと周波数。data には保存せず、make_now.py が now.json に
         # 直近3時間分だけ載せる（2026-12-04 追加）。日本の受信局は数だけで、コールサインはどこにも書かない
         self.calls = defaultdict(dict)   # (band, dxcc) -> {DXコール: {'hz', 'ja': set, 't'}}
+        self.own = []                    # JA1BBE の電波を海外の局が受信した報告（受信局のコールサインは持たない）
 
     def add(self, m):
         now = time.time()
@@ -88,6 +93,14 @@ class SampleAgg:
             c['ja'].add((ja or '').upper())
             if isinstance(snr, (int, float)):
                 c['snr'].append(snr)
+            if d == 'TX' and set((ja or '').upper().split('/')) & OWN_CALLS:
+                try:
+                    khz = round(int(m.get('f')) / 1000, 3)
+                except (TypeError, ValueError):
+                    khz = ''
+                self.own.append({'time_utc': utc(t), 'call': (ja or '').upper(), 'tx_grid': (m.get('sl') or '').upper()[:6],
+                                 'band': band, 'mode': mode, 'khz': khz, 'rx_dxcc': dxc,
+                                 'rx_grid4': (dxl or '').upper()[:4], 'snr': snr if isinstance(snr, (int, float)) else ''})
             if d == 'RX':
                 self.rx_ja[band].add((ja or '').upper())
                 call = (dx or '').strip().upper()
@@ -152,6 +165,9 @@ else:
                  [{'sample_id': sid, 'hour_utc': hour, 'band': b, 'n_ja_rx': len(v)}
                   for b, v in agg.rx_ja.items()])
 
+    if agg.own:   # JA1BBE の電波の受信報告（月ごとの表に書き足す）
+        P._append(os.path.join(P.BASE, 'own', f'{y}-{mo}.csv'), OWN_FIELDS, [{'sample_id': sid, **r} for r in agg.own])
+
     # 相手のコールサインと周波数（data の外に書く。git には入れず、続く make_now.py だけが読む）
     live = {'sid': sid, 'cells': {}}
     for (band, dxc), cs in agg.calls.items():
@@ -168,7 +184,8 @@ else:
                 'end_utc': utc(t_end), 'listen_seconds': sec, 'reports': agg.total,
                 'report_t_min_utc': utc(agg.t_min) if agg.t_min else '',
                 'report_t_max_utc': utc(agg.t_max) if agg.t_max else '', 'version': VERSION}])
-    P.log(f'抜き取り {sid}（{hour} UTC として記録）: {sec}秒、報告 {agg.total}件、{len(rows)}組')
+    P.log(f'抜き取り {sid}（{hour} UTC として記録）: {sec}秒、報告 {agg.total}件、{len(rows)}組'
+          + (f'、JA1BBE の受信報告 {len(agg.own)}件' if agg.own else ''))
 
 # 宇宙天気（1回だけ取得して、まだ保存していない終わった時を書き足す）
 raw = P.SpaceWx().fetch_once()
