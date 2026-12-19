@@ -132,6 +132,7 @@ def main():
                 pass
 
     rows, total, ja = [], 0, 0
+    t_old = t_new = None
     for d in data:
         dx, de = pick(d, 'dx_call', 'dxcall', 'dx', 'callsign'), pick(d, 'de_call', 'decall', 'spotter', 'de')
         khz, t = to_khz(pick(d, 'frequency', 'freq', 'qrg')), parse_time(pick(d, 'time', 'timestamp', 'spot_time', 'datetime'))
@@ -139,6 +140,8 @@ def main():
         if not (dx and de and khz and t):
             continue
         total += 1
+        t_old = t if t_old is None or t < t_old else t_old
+        t_new = t if t_new is None or t > t_new else t_new
         if cty.find(de) != japan:          # 日本の局がスポットしたものだけ
             continue
         ja += 1
@@ -169,6 +172,18 @@ def main():
     with open(seen_path, 'w', encoding='utf-8') as f:
         for h, t in seen.items():
             f.write(f'{h} {t}\n')
+    # 取得ごとの記録（2026-12-19 追加）：最新500件が何分ぶんか・日本の局の件数を残し、件数の増減が
+    # DX Summit 側（世界の件数・日本の局のスポットの届き方）か、収集の側かを見分けられるようにする
+    rp = os.path.join(OUT, 'runs.csv')
+    new = not os.path.exists(rp)
+    with open(rp, 'a', newline='', encoding='utf-8') as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(['run_utc', 'spots', 'oldest_utc', 'newest_utc', 'span_min', 'ja_spots', 'new_rows'])
+        span = round((t_new - t_old).total_seconds() / 60, 1) if t_old and t_new else ''
+        w.writerow([datetime.now(UTC).strftime('%Y-%m-%d %H:%M'), total,
+                    t_old.strftime('%Y-%m-%d %H:%M') if t_old else '', t_new.strftime('%Y-%m-%d %H:%M') if t_new else '',
+                    span, ja, len(rows)])
     log(f'DX Summit：スポット {total}件のうち日本の局 {ja}件、新しく記録 {len(rows)}件（経路の記載あり {sum(1 for r in rows if r["path"])}件）')
 
 
