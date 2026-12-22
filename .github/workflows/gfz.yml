@@ -30,6 +30,9 @@ jobs:
       - name: 実績の集計（相手×バンド×時刻）を作る
         if: ${{ !cancelled() }}          # GFZ の取得に失敗しても集計は行う
         run: python summarize.py --days 28
+      - name: ローバンドのグレイラインの窓と、遠距離の強い受信の日ごとの記録を作る
+        if: ${{ !cancelled() }}
+        run: python lowband_windows.py --days 28
       - name: 保存する
         if: ${{ !cancelled() }}
         run: |
