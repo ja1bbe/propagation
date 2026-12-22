@@ -27,6 +27,7 @@ JA1BBE による、宇宙天気と HF 伝搬の関係を調べるための予備
 | cluster_collect.py | DX Summit の最新500件から、日本の局のスポットを記録 |
 | gfz_collect.py | GFZ の Kp・ap・Ap・F10.7、国際静穏日・擾乱日の取り込み |
 | summarize.py | 実績の集計（data/summary/paths.json）。集計の項目の意味はファイルの先頭に記載 |
+| lowband_windows.py | ローバンドのグレイラインの窓と、遠距離の強い受信の日ごとの記録（data/summary/lowband.json）。毎日 summarize.py の後に実行 |
 | adif_cty.json | PSK Reporter の ADIF 番号から、ナウキャストの cty.json の番号への対応 |
 | .github/workflows/collect.yml | 抜き取りと DXクラスターの記録 |
 | .github/workflows/gfz.yml | GFZ の取り込みと実績の集計（毎日） |
@@ -60,6 +61,7 @@ workflow_dispatch で起動しています。ワークフローに書いてあ�
 | cluster/YYYY-MM.csv | DXクラスターの日本の局のスポット。時刻（分まで）、バンド、相手のエンティティ、スポットした局のコールエリア、LP・SP・SKEW の印、モード（推定） |
 | cluster/seen.txt | 同じスポットを二重に数えないための印（内容から作った短いハッシュ。直近2日分） |
 | summary/paths.json | 実績の集計（直近28日間。相手のエンティティ・グリッド大区画 × バンド × 時刻） |
+| summary/lowband.json | ローバンドのグレイラインの窓と、遠距離の強い受信の日ごとの記録（直近28日間） |
 
 ## 出典と利用条件
 - PSK Reporter（Philip Gladstone, N1DQ）とその MQTT 配信
