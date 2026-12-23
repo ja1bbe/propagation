@@ -296,7 +296,8 @@ for d in sorted(SAMPLES):
 
 out = {'generated': now.strftime('%Y-%m-%d %H:%MZ'), 'days_back': a.days,
        'since': (now - timedelta(days=a.days)).strftime('%Y-%m-%d'),
-       'bin': BIN, 'span': SPAN, 'windows': windows, 'days': days}
+       'bin': BIN, 'span': SPAN, 'windows': windows, 'days': days,
+       'counts': {f'{band} {reg}': n for (band, reg), n in sorted(N.items())}}   # 窓を出さなかった地域・バンドも、行の数だけ示す
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 with open(OUT, 'w', encoding='utf-8') as f:
     json.dump(out, f, ensure_ascii=False, separators=(',', ':'))
