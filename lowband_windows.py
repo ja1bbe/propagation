@@ -19,6 +19,9 @@ data/summary/lowband.json に書き出す。宇宙天気ナウキャストの �
     週末やコンテストで増減する分を割り戻すのに使う。gin・gout：強い受信の行のうち、グレイラインの窓（その時点の windows）の
     中と外の数。窓の外はさらに、両端の太陽の高さで、日本側が薄明か低い太陽（−18〜+10°、gja）、相手側が薄明（−18〜+3°、gdx）、
     両端とも夜（dk）、相手側が昼（lit）に分ける。両端ともグレイラインでも昼でもない dk を、電離圏ダクトの候補とみなす。
+  ・dk2：dk のうち、同じ行に日本の受信局が2局以上いたもの（一つの強い局に左右されない値）。
+  ・nae・nae2：北米の早開き。北米の 80m の dk（北米の日の出の窓より前、両端とも夜）があった抜き取りの回数と、
+    そのうち日本の受信局が2局以上の行があった回数。抜き取りは20分ごとなので、1回はおよそ20分の開きに当たる。
   ・日本側の太陽の高さが +10° を超える（日本が昼の）行は、D層の吸収から考えにくいので、窓・日ごとの記録のどちらにも数えない
     （日ごとの sus に件数だけ残す。海外に置いた受信機を日本のコールで報告している例などが疑われる）。
   ・days：日ごと（UTC）の、遠距離の強い受信（上位1割の SNR が −5dB 以上）の行の数（欧州・北米、80m・160m）と
@@ -180,7 +183,11 @@ for path in sorted(glob.glob(os.path.join(BASE, 'pskr', '*', '*', '*', '????.csv
                 strong = False
             if strong and reg in ('eu', 'na'):
                 DAY[t.strftime('%Y-%m-%d')][reg + band[:-1]] += 1
-                STRONG.append((t.strftime('%Y-%m-%d'), band, reg, offs, ej, sun_elev(dx[0], dx[1], t)))
+                try:
+                    nja = int(float(r['n_ja']))
+                except (KeyError, TypeError, ValueError):
+                    nja = 1
+                STRONG.append((t.strftime('%Y-%m-%d'), band, reg, offs, ej, sun_elev(dx[0], dx[1], t), sid, nja))
 
 windows = []
 for (band, reg), n in sorted(N.items()):
@@ -207,7 +214,8 @@ for (band, reg), n in sorted(N.items()):
 # 強い受信を、グレイラインの窓の中と外に分ける（窓はこの集計で求めたもの。窓のない地域・バンドは「外」）
 WIN = {(w['band'], w['reg']): w for w in windows}
 INOUT = defaultdict(Counter)
-for d, band, reg, offs, ej, ed in STRONG:
+EARLY = defaultdict(lambda: (set(), set()))   # date → (北米の早開きがあった抜き取り, うち日本の受信局が2局以上)
+for d, band, reg, offs, ej, ed, sid, nja in STRONG:
     w = WIN.get((band, reg))
     m = offs.get(w['ref']) if w else None
     if m is not None and w['from'] <= m < w['to']:
@@ -221,6 +229,13 @@ for d, band, reg, offs, ej, ed in STRONG:
         INOUT[d]['gdx'] += 1
     elif ej < TW_LO and ed < TW_LO:
         INOUT[d]['dk'] += 1
+        if nja >= 2:
+            INOUT[d]['dk2'] += 1
+        if reg == 'na' and band == '80m':
+            # 北米の早開き：北米の日の出の窓より前（両端とも夜）に、北米の 80m が強く受信された抜き取り
+            EARLY[d][0].add(sid)
+            if nja >= 2:
+                EARLY[d][1].add(sid)
     else:
         INOUT[d]['lit'] += 1
 
@@ -244,6 +259,7 @@ for d in sorted(SAMPLES):
     io = INOUT.get(d, {})
     days.append({'d': d, 's': len(SAMPLES[d]), 'act': ACT.get(d, 0), 'gin': io.get('gin', 0), 'gout': io.get('gout', 0),
                  'gja': io.get('gja', 0), 'gdx': io.get('gdx', 0), 'dk': io.get('dk', 0), 'lit': io.get('lit', 0),
+                 'dk2': io.get('dk2', 0), 'nae': len(EARLY[d][0]) if d in EARLY else 0, 'nae2': len(EARLY[d][1]) if d in EARLY else 0,
                  'sus': SUS.get(d, 0),
                  'eu80': c.get('eu80', 0), 'na80': c.get('na80', 0),
                  'eu160': c.get('eu160', 0), 'na160': c.get('na160', 0),
