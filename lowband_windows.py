@@ -22,6 +22,10 @@ data/summary/lowband.json に書き出す。宇宙天気ナウキャストの �
   ・dk2：dk のうち、同じ行に日本の受信局が2局以上いたもの（一つの強い局に左右されない値）。
   ・nae・nae2：北米の早開き。北米の 80m の dk（北米の日の出の窓より前、両端とも夜）があった抜き取りの回数と、
     そのうち日本の受信局が2局以上の行があった回数。抜き取りは20分ごとなので、1回はおよそ20分の開きに当たる。
+  ・eul2・afl2：欧州・アフリカの遅開き。日本の日の出の窓より前（日本の深夜）で、両端とも夜のうちに、2局以上の日本の局が
+    受信した抜き取りの回数。欧州は強い受信（上位1割の SNR が −5dB 以上）の 80m・160m、アフリカは強い受信がとても少ないので
+    強さを問わない 80m・160m。北米（日本の東）は日本側が暗くなるとすぐ両端とも夜になるので早く、欧州・アフリカ（日本の西）は
+    相手側が暗くなるまで待つので遅く（日本の深夜に）開く、という同じ現象の東と西の見え方とみて、並べて記録する。
   ・日本側の太陽の高さが +10° を超える（日本が昼の）行は、D層の吸収から考えにくいので、窓・日ごとの記録のどちらにも数えない
     （日ごとの sus に件数だけ残す。海外に置いた受信機を日本のコールで報告している例などが疑われる）。
   ・days：日ごと（UTC）の、遠距離の強い受信（上位1割の SNR が −5dB 以上）の行の数（欧州・北米、80m・160m）と
@@ -131,6 +135,7 @@ DAY = defaultdict(Counter)                    # date → 'eu80' などの強い�
 SAMPLES = defaultdict(set)                    # date → 抜き取りの id
 SUS = Counter()                               # date → 日本側が昼（太陽高度 +10°超）なのに受信した行（物理的に考えにくいので除く）
 ACT = Counter()                               # date → 80m・160m で日本の局が海外の局を受信した記録の行（距離を問わない。運用の多さの目安）
+AFROWS = []                                   # アフリカの受信の行（強さを問わない）：(date, {基準: ずれ}, 日本側の太陽高度, 相手側の太陽高度, 抜き取り, 日本の受信局の数)
 STRONG = []                                   # 強い受信の行：(date, band, reg, {基準: ずれ})
 REFS = {'ja_rise': ('ja', 'rise'), 'ja_set': ('ja', 'set'), 'dx_rise': ('dx', 'rise'), 'dx_set': ('dx', 'set')}
 
@@ -188,6 +193,13 @@ for path in sorted(glob.glob(os.path.join(BASE, 'pskr', '*', '*', '*', '????.csv
                 except (KeyError, TypeError, ValueError):
                     nja = 1
                 STRONG.append((t.strftime('%Y-%m-%d'), band, reg, offs, ej, sun_elev(dx[0], dx[1], t), sid, nja))
+            if reg == 'af':
+                # アフリカは強い受信がとても少ないので、強さを問わずに残す（遅開きの数え方に使う）
+                try:
+                    nja = int(float(r['n_ja']))
+                except (KeyError, TypeError, ValueError):
+                    nja = 1
+                AFROWS.append((t.strftime('%Y-%m-%d'), offs, ej, sun_elev(dx[0], dx[1], t), sid, nja))
 
 windows = []
 for (band, reg), n in sorted(N.items()):
@@ -215,6 +227,7 @@ for (band, reg), n in sorted(N.items()):
 WIN = {(w['band'], w['reg']): w for w in windows}
 INOUT = defaultdict(Counter)
 EARLY = defaultdict(lambda: (set(), set()))   # date → (北米の早開きがあった抜き取り, うち日本の受信局が2局以上)
+LATE = defaultdict(lambda: (set(), set()))    # date → (欧州の遅開きの抜き取り（強い受信・2局以上）, アフリカの遅開きの抜き取り（強さを問わず・2局以上）)
 for d, band, reg, offs, ej, ed, sid, nja in STRONG:
     w = WIN.get((band, reg))
     m = offs.get(w['ref']) if w else None
@@ -231,6 +244,9 @@ for d, band, reg, offs, ej, ed, sid, nja in STRONG:
         INOUT[d]['dk'] += 1
         if nja >= 2:
             INOUT[d]['dk2'] += 1
+        if reg == 'eu' and nja >= 2:
+            # 欧州の遅開き：日本の日の出の窓より前（日本の深夜）、両端とも夜のうちに、欧州の 80m・160m が強く受信された抜き取り
+            LATE[d][0].add(sid)
         if reg == 'na' and band == '80m':
             # 北米の早開き：北米の日の出の窓より前（両端とも夜）に、北米の 80m が強く受信された抜き取り
             EARLY[d][0].add(sid)
@@ -238,6 +254,16 @@ for d, band, reg, offs, ej, ed, sid, nja in STRONG:
                 EARLY[d][1].add(sid)
     else:
         INOUT[d]['lit'] += 1
+
+# アフリカの遅開き：日本の日の出の窓（アフリカの 80m の窓を 160m にも使う）より前で、両端とも夜、2局以上が受信した抜き取り
+WAF = WIN.get(('80m', 'af'))
+for d, offs, ej, ed, sid, nja in AFROWS:
+    if nja < 2 or not (ej < TW_LO and ed < TW_LO):
+        continue
+    m = offs.get(WAF['ref']) if WAF else None
+    if m is not None and WAF['from'] <= m < WAF['to']:
+        continue
+    LATE[d][1].add(sid)
 
 # 宇宙天気（NOAA の1時間値）
 SW = defaultdict(lambda: {'kp': [], 'bz': [], 'v': []})
@@ -260,6 +286,7 @@ for d in sorted(SAMPLES):
     days.append({'d': d, 's': len(SAMPLES[d]), 'act': ACT.get(d, 0), 'gin': io.get('gin', 0), 'gout': io.get('gout', 0),
                  'gja': io.get('gja', 0), 'gdx': io.get('gdx', 0), 'dk': io.get('dk', 0), 'lit': io.get('lit', 0),
                  'dk2': io.get('dk2', 0), 'nae': len(EARLY[d][0]) if d in EARLY else 0, 'nae2': len(EARLY[d][1]) if d in EARLY else 0,
+                 'eul2': len(LATE[d][0]) if d in LATE else 0, 'afl2': len(LATE[d][1]) if d in LATE else 0,
                  'sus': SUS.get(d, 0),
                  'eu80': c.get('eu80', 0), 'na80': c.get('na80', 0),
                  'eu160': c.get('eu160', 0), 'na160': c.get('na160', 0),
