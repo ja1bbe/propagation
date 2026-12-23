@@ -17,7 +17,10 @@ data/summary/lowband.json に書き出す。宇宙天気ナウキャストの �
     続く範囲を「窓」（from〜to 分）とする。行が 300 に満たない地域・バンドは出さない。
   ・days の act：その日に 80m・160m で日本の局が海外の局を受信した記録の行（距離を問わない）。運用の多さの目安で、
     週末やコンテストで増減する分を割り戻すのに使う。gin・gout：強い受信の行のうち、グレイラインの窓（その時点の windows）の
-    中と外の数。窓の外の強い受信は、境目に頼らずに届いた例として、電離圏ダクトの候補を見るのに使う。
+    中と外の数。窓の外はさらに、両端の太陽の高さで、日本側が薄明か低い太陽（−18〜+10°、gja）、相手側が薄明（−18〜+3°、gdx）、
+    両端とも夜（dk）、相手側が昼（lit）に分ける。両端ともグレイラインでも昼でもない dk を、電離圏ダクトの候補とみなす。
+  ・日本側の太陽の高さが +10° を超える（日本が昼の）行は、D層の吸収から考えにくいので、窓・日ごとの記録のどちらにも数えない
+    （日ごとの sus に件数だけ残す。海外に置いた受信機を日本のコールで報告している例などが疑われる）。
   ・days：日ごと（UTC）の、遠距離の強い受信（上位1割の SNR が −5dB 以上）の行の数（欧州・北米、80m・160m）と
     その日の抜き取りの回数、NOAA の Kp の最大、Bz の最小（1時間平均の最小）、太陽風の速さの平均。
   ・行の数は運用している局の多さにも左右される。窓は「受信が多かった時間帯」で、電離圏ダクトで届いたかどうかは
@@ -94,6 +97,20 @@ def offset(lat, lon, t, kind):
                 best = m
     return best
 
+def sun_elev(lat, lon, t):
+    """太陽の高度（度）。NOAA の簡易式"""
+    doy = t.timetuple().tm_yday
+    hr = t.hour + t.minute / 60
+    g = 2*math.pi/365*(doy - 1 + (hr - 12)/24)
+    eot = 229.18*(0.000075 + 0.001868*math.cos(g) - 0.032077*math.sin(g) - 0.014615*math.cos(2*g) - 0.040849*math.sin(2*g))
+    dec = (0.006918 - 0.399912*math.cos(g) + 0.070257*math.sin(g) - 0.006758*math.cos(2*g)
+           + 0.000907*math.sin(2*g) - 0.002697*math.cos(3*g) + 0.00148*math.sin(3*g))
+    ha = ((hr*60 + eot + 4*lon)/4 - 180) * R
+    return math.asin(math.sin(lat*R)*math.sin(dec) + math.cos(lat*R)*math.cos(dec)*math.cos(ha)) / R
+
+TW_LO, TW_HI = -18.0, 3.0      # 薄明（グレイライン）とみなす太陽の高度。伝搬レーダの重ね描きと同じ
+JA_DAY = 10.0                   # 日本側の太陽がこれより高い行は数えない（日の出直後・日の入り前の低い太陽までは数える）
+
 def region(la, lo):
     if lo < -30:
         return 'na' if la > 10 else 'sa'
@@ -109,6 +126,7 @@ H = defaultdict(lambda: [0] * NB)            # (band, reg, ref) → 20分ごと�
 N = Counter()                                 # (band, reg) → 行数
 DAY = defaultdict(Counter)                    # date → 'eu80' などの強い受信の行数
 SAMPLES = defaultdict(set)                    # date → 抜き取りの id
+SUS = Counter()                               # date → 日本側が昼（太陽高度 +10°超）なのに受信した行（物理的に考えにくいので除く）
 ACT = Counter()                               # date → 80m・160m で日本の局が海外の局を受信した記録の行（距離を問わない。運用の多さの目安）
 STRONG = []                                   # 強い受信の行：(date, band, reg, {基準: ずれ})
 REFS = {'ja_rise': ('ja', 'rise'), 'ja_set': ('ja', 'set'), 'dx_rise': ('dx', 'rise'), 'dx_set': ('dx', 'set')}
@@ -141,6 +159,12 @@ for path in sorted(glob.glob(os.path.join(BASE, 'pskr', '*', '*', '*', '????.csv
             reg = region(*dx)
             if reg is None:
                 continue
+            ej = sun_elev(ja[0], ja[1], t)
+            if ej > JA_DAY:
+                # 160m・80m で 8000km 以上を、日本側が昼のうちに受信したという記録。D層の吸収から考えにくく、
+                # 海外に置いた受信機を日本のコールで報告している例などが疑われるので、数えない（日ごとの sus に件数だけ残す）
+                SUS[t.strftime('%Y-%m-%d')] += 1
+                continue
             band = r['band']
             N[(band, reg)] += 1
             pos = {'ja': ja, 'dx': dx}
@@ -156,7 +180,7 @@ for path in sorted(glob.glob(os.path.join(BASE, 'pskr', '*', '*', '*', '????.csv
                 strong = False
             if strong and reg in ('eu', 'na'):
                 DAY[t.strftime('%Y-%m-%d')][reg + band[:-1]] += 1
-                STRONG.append((t.strftime('%Y-%m-%d'), band, reg, offs))
+                STRONG.append((t.strftime('%Y-%m-%d'), band, reg, offs, ej, sun_elev(dx[0], dx[1], t)))
 
 windows = []
 for (band, reg), n in sorted(N.items()):
@@ -183,10 +207,22 @@ for (band, reg), n in sorted(N.items()):
 # 強い受信を、グレイラインの窓の中と外に分ける（窓はこの集計で求めたもの。窓のない地域・バンドは「外」）
 WIN = {(w['band'], w['reg']): w for w in windows}
 INOUT = defaultdict(Counter)
-for d, band, reg, offs in STRONG:
+for d, band, reg, offs, ej, ed in STRONG:
     w = WIN.get((band, reg))
     m = offs.get(w['ref']) if w else None
-    INOUT[d]['gin' if (m is not None and w['from'] <= m < w['to']) else 'gout'] += 1
+    if m is not None and w['from'] <= m < w['to']:
+        INOUT[d]['gin'] += 1
+        continue
+    INOUT[d]['gout'] += 1
+    # 窓の外を、両端の太陽の高さで分ける：日本側が薄明（gja）、相手側が薄明（gdx）、両端とも夜（dk）、相手側が昼（lit）
+    if ej >= TW_LO:                  # 日本側が薄明か、日の出直後・日の入り前の低い太陽（+10° まで）
+        INOUT[d]['gja'] += 1
+    elif TW_LO <= ed <= TW_HI:
+        INOUT[d]['gdx'] += 1
+    elif ej < TW_LO and ed < TW_LO:
+        INOUT[d]['dk'] += 1
+    else:
+        INOUT[d]['lit'] += 1
 
 # 宇宙天気（NOAA の1時間値）
 SW = defaultdict(lambda: {'kp': [], 'bz': [], 'v': []})
@@ -207,6 +243,8 @@ for d in sorted(SAMPLES):
     c = DAY.get(d, {})
     io = INOUT.get(d, {})
     days.append({'d': d, 's': len(SAMPLES[d]), 'act': ACT.get(d, 0), 'gin': io.get('gin', 0), 'gout': io.get('gout', 0),
+                 'gja': io.get('gja', 0), 'gdx': io.get('gdx', 0), 'dk': io.get('dk', 0), 'lit': io.get('lit', 0),
+                 'sus': SUS.get(d, 0),
                  'eu80': c.get('eu80', 0), 'na80': c.get('na80', 0),
                  'eu160': c.get('eu160', 0), 'na160': c.get('na160', 0),
                  'kp': round(max(w['kp']), 2) if w['kp'] else None,
