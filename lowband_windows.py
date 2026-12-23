@@ -15,6 +15,9 @@ data/summary/lowband.json に書き出す。宇宙天気ナウキャストの �
   ・地域（北米・欧州・南米・アフリカ）とバンドごとに、4つの基準（日本の日の出・日本の日の入り・相手の日の出・
     相手の日の入り）のうち、連続する60分に最も多くの行が集まる基準を選び、その山の最大の20分の 0.7倍以上が
     続く範囲を「窓」（from〜to 分）とする。行が 300 に満たない地域・バンドは出さない。
+  ・days の act：その日に 80m・160m で日本の局が海外の局を受信した記録の行（距離を問わない）。運用の多さの目安で、
+    週末やコンテストで増減する分を割り戻すのに使う。gin・gout：強い受信の行のうち、グレイラインの窓（その時点の windows）の
+    中と外の数。窓の外の強い受信は、境目に頼らずに届いた例として、電離圏ダクトの候補を見るのに使う。
   ・days：日ごと（UTC）の、遠距離の強い受信（上位1割の SNR が −5dB 以上）の行の数（欧州・北米、80m・160m）と
     その日の抜き取りの回数、NOAA の Kp の最大、Bz の最小（1時間平均の最小）、太陽風の速さの平均。
   ・行の数は運用している局の多さにも左右される。窓は「受信が多かった時間帯」で、電離圏ダクトで届いたかどうかは
@@ -99,12 +102,15 @@ def region(la, lo):
     return None
 
 now = datetime.now(timezone.utc)
-since = (now - timedelta(days=a.days)).strftime('%Y%m%d%H%M')
+# 日ごとの記録が途中の日にならないよう、UTC の日の始まりにそろえる
+since = (now - timedelta(days=a.days)).strftime('%Y%m%d') + '0000'
 
 H = defaultdict(lambda: [0] * NB)            # (band, reg, ref) → 20分ごとの行数
 N = Counter()                                 # (band, reg) → 行数
 DAY = defaultdict(Counter)                    # date → 'eu80' などの強い受信の行数
 SAMPLES = defaultdict(set)                    # date → 抜き取りの id
+ACT = Counter()                               # date → 80m・160m で日本の局が海外の局を受信した記録の行（距離を問わない。運用の多さの目安）
+STRONG = []                                   # 強い受信の行：(date, band, reg, {基準: ずれ})
 REFS = {'ja_rise': ('ja', 'rise'), 'ja_set': ('ja', 'set'), 'dx_rise': ('dx', 'rise'), 'dx_set': ('dx', 'set')}
 
 for path in sorted(glob.glob(os.path.join(BASE, 'pskr', '*', '*', '*', '????.csv.gz'))):
@@ -117,6 +123,7 @@ for path in sorted(glob.glob(os.path.join(BASE, 'pskr', '*', '*', '*', '????.csv
             SAMPLES[t.strftime('%Y-%m-%d')].add(sid)
             if r['dir'] != 'RX' or r['band'] not in ('160m', '80m'):
                 continue
+            ACT[t.strftime('%Y-%m-%d')] += 1
             fld = (r['dx_field'] or '').upper()
             if len(fld) != 2 or not fld.isalpha():
                 continue
@@ -137,8 +144,10 @@ for path in sorted(glob.glob(os.path.join(BASE, 'pskr', '*', '*', '*', '????.csv
             band = r['band']
             N[(band, reg)] += 1
             pos = {'ja': ja, 'dx': dx}
+            offs = {}
             for ref, (end, kind) in REFS.items():
                 m = offset(*pos[end], t, kind)
+                offs[ref] = m
                 if m is not None and -SPAN <= m < SPAN:
                     H[(band, reg, ref)][int((m + SPAN) // BIN)] += 1
             try:
@@ -147,6 +156,7 @@ for path in sorted(glob.glob(os.path.join(BASE, 'pskr', '*', '*', '*', '????.csv
                 strong = False
             if strong and reg in ('eu', 'na'):
                 DAY[t.strftime('%Y-%m-%d')][reg + band[:-1]] += 1
+                STRONG.append((t.strftime('%Y-%m-%d'), band, reg, offs))
 
 windows = []
 for (band, reg), n in sorted(N.items()):
@@ -170,6 +180,14 @@ for (band, reg), n in sorted(N.items()):
                     'from': lo*BIN - SPAN, 'to': (hi + 1)*BIN - SPAN, 'peak': p*BIN - SPAN,
                     'share': round(sum(h[lo:hi+1]) / n, 3), 'hist': h})
 
+# 強い受信を、グレイラインの窓の中と外に分ける（窓はこの集計で求めたもの。窓のない地域・バンドは「外」）
+WIN = {(w['band'], w['reg']): w for w in windows}
+INOUT = defaultdict(Counter)
+for d, band, reg, offs in STRONG:
+    w = WIN.get((band, reg))
+    m = offs.get(w['ref']) if w else None
+    INOUT[d]['gin' if (m is not None and w['from'] <= m < w['to']) else 'gout'] += 1
+
 # 宇宙天気（NOAA の1時間値）
 SW = defaultdict(lambda: {'kp': [], 'bz': [], 'v': []})
 for path in glob.glob(os.path.join(BASE, 'spacewx', '*.csv')):
@@ -187,7 +205,9 @@ for d in sorted(SAMPLES):
         continue                                    # 途中の日は出さない
     w = SW.get(d, {'kp': [], 'bz': [], 'v': []})
     c = DAY.get(d, {})
-    days.append({'d': d, 's': len(SAMPLES[d]), 'eu80': c.get('eu80', 0), 'na80': c.get('na80', 0),
+    io = INOUT.get(d, {})
+    days.append({'d': d, 's': len(SAMPLES[d]), 'act': ACT.get(d, 0), 'gin': io.get('gin', 0), 'gout': io.get('gout', 0),
+                 'eu80': c.get('eu80', 0), 'na80': c.get('na80', 0),
                  'eu160': c.get('eu160', 0), 'na160': c.get('na160', 0),
                  'kp': round(max(w['kp']), 2) if w['kp'] else None,
                  'bz': round(min(w['bz']), 1) if w['bz'] else None,
