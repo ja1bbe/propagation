@@ -25,11 +25,12 @@ JA1BBE による、宇宙天気と HF 伝搬の関係を調べるための予備
 | sample_collect.py | 抜き取り（8分間）の受信と集計。部品は pskr_collect.py |
 | make_now.py | いまのまとめ（data/summary/now.json）：直近3時間の受信・3時間の見通し・採点 |
 | cluster_collect.py | DX Summit の最新500件から、日本の局のスポットを記録 |
+| rbn_collect.py | Reverse Beacon Network の CW のスポットを、PSK Reporter と同じ8分間に受け取り、日本の局に関わるものを記録（2026-12-28 から） |
 | gfz_collect.py | GFZ の Kp・ap・Ap・F10.7、国際静穏日・擾乱日の取り込み |
 | summarize.py | 実績の集計（data/summary/paths.json）。集計の項目の意味はファイルの先頭に記載 |
 | lowband_windows.py | ローバンドのグレイラインの窓と、遠距離の強い受信の日ごとの記録（data/summary/lowband.json）。毎日 summarize.py の後に実行 |
 | adif_cty.json | PSK Reporter の ADIF 番号から、ナウキャストの cty.json の番号への対応 |
-| .github/workflows/collect.yml | 抜き取りと DXクラスターの記録 |
+| .github/workflows/collect.yml | 抜き取り（PSK Reporter と RBN）と DXクラスターの記録 |
 | .github/workflows/gfz.yml | GFZ の取り込みと実績の集計（毎日） |
 
 GitHub Actions の定時起動は混雑時に大きく間引かれるため、主に外部のタイマー（cron-job.org）から
@@ -55,6 +56,11 @@ workflow_dispatch で起動しています。ワークフローに書いてあ�
 | samples_v2.csv | 抜き取りの開始・中央・終了時刻、受け取った秒数、報告数 |
 | own/YYYY-MM.csv | JA1BBE の電波を海外の局が受信した報告（抜き取りの中で届いたもの）。時刻、送信側のコールとグリッド、バンド、モード、周波数、受信地のエンティティとグリッド4文字、SNR。受信局のコールサインは残さない（2026-12-05 から） |
 | pskr/…/HH.csv.gz、pskr_rx/…/HH.csv.gz、samples.csv | 第1版（2026-11-05〜06）の形式。時の境目をまたぐ問題があるため参考扱い |
+| rbn/YYYY/MM/DD/HHMM.csv.gz | RBN の抜き取り1回分。向き（TX＝日本の局を海外のスキマーが聞き取った／RX＝海外の局を日本のスキマーが聞き取った）・バンド・モード（CW・RTTY）・種類（CQ・DX・BEACON・NCDXF）・日本側のコールエリア・海外側のエンティティ（cty.json の番号）とその代表位置のグリッド大区画ごとの件数、局数、SNR、速さ（WPM）。スキマーの SNR は FT8 と測る幅が違うので、そのまま比べない |
+| rbn_beacon/YYYY-MM.csv | 国際ビーコン JA2IGY を海外のスキマーが聞き取った記録（時刻、バンド、スキマーのエンティティ、SNR） |
+| own_rbn/YYYY-MM.csv | JA1BBE の CW を海外のスキマーが聞き取った記録（スキマーのコールサインは残さず、エンティティと SNR） |
+| rbn/skimmers.csv | 海外のスキマーのコールサインとエンティティ（位置の表を作るため。日本のスキマーは載せない） |
+| rbn_samples.csv | RBN の抜き取りの記録（開始・終了・秒数・世界のスポット数・日本に関わる数） |
 | spacewx/YYYY-MM.csv | NOAA SWPC の宇宙天気の1時間ごとの値（後から届いた値で埋め直す） |
 | gfz/kp/YYYY.csv | GFZ の Kp・ap（3時間ごと8個）、Ap、F10.7（観測値・調整値）、Bartels 自転番号と日目、確定の印（1日1行） |
 | gfz/qd/QD_daysYYYY.txt | 国際静穏日・擾乱日（GFZ 配布のまま） |
@@ -67,6 +73,7 @@ workflow_dispatch で起動しています。ワークフローに書いてあ�
 - PSK Reporter（Philip Gladstone, N1DQ）とその MQTT 配信
 - NOAA Space Weather Prediction Center
 - DX Summit（DXクラスターのスポット）
+- Reverse Beacon Network（CW のスキマーのスポット）
 - Kp、ap、Ap、国際静穏日・擾乱日：GFZ Helmholtz Centre for Geosciences（CC BY 4.0）
   - Matzka, J., Stolle, C., Yamazaki, Y., Bronkalla, O. and Morschhauser, A., 2021. The geomagnetic Kp index
     and derived indices of geomagnetic activity. Space Weather, https://doi.org/10.1029/2020SW002641
