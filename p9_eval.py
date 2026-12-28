@@ -200,7 +200,7 @@ def main() -> None:
     st_lat, st_lon = grid_ll(TX_GRID)
     sfi_by_day = load_sfi()
     excl = load_exclude(a.exclude)
-    rows, skipped = [], {'送信グリッドが違う': 0, '期間外': 0, '除く時間': 0, 'SFI なし': 0, '受信地・バンド不明': 0}
+    rows, skipped = [], {'送信グリッドが違う': 0, '期間外': 0, '除く時間': 0, 'SFI なし': 0, '受信地・バンド不明': 0, 'SNR なし': 0}
     for p in sorted((HERE / 'data' / 'own').glob('*.csv')):
         with p.open(encoding='utf-8') as f:
             for r in csv.DictReader(f):
@@ -217,6 +217,9 @@ def main() -> None:
                     continue
                 if day not in sfi_by_day:
                     skipped['SFI なし'] += 1
+                    continue
+                if (r.get('snr') or '').strip() == '':   # SNR の付いていない報告は r が出せないので除く（2026-12-28。数は記録する）
+                    skipped['SNR なし'] += 1
                     continue
                 ll = grid_ll(r.get('rx_grid4', ''))
                 band = r.get('band', '')
