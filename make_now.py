@@ -16,6 +16,12 @@
            ・直近28日間の集計（paths.json）で、これからの3時間のいずれかに受信の割合が3割以上、
              かつ受信できた日が3日以上のエンティティ
            ・まれなものを先に、各バンド最大8つ
+  modes  ：FT8 以外のモードの「いま」（直近3時間。2026-12-28 追加）。ナウキャストのページの先頭でモードを選ぶと出る
+           ・CW.tx  ：日本の局の CW を、海外のスキマーが聞き取ったエンティティ（RBN、rbn_collect.py の記録）
+           ・CW.rx  ：海外の局の CW を、日本のスキマーが聞き取ったエンティティ
+           ・CW.bcn ：国際ビーコン JA2IGY を聞き取ったスキマーのエンティティ
+           ・CW.spot・SSB.spot：日本の局が DXクラスターでスポットした相手（モードはコメントか周波数から推定）
+           いずれも、遠い順に各バンド最大12。件数（n）と、聞き取った局の数（sk）、SNR の最良（スキマーの値。FT8 とは測る幅が違う）
   score  ：見通しの採点。毎時最初の抜き取りで出した見通しを3時間後に、実際の受信と突き合わせる。
            比較のため、「直近3時間に受信できたものは、次の3時間にも受信できる」という単純な見込み（持続）も
            同じように採点する。日ごとの合計を data/summary/outlook_score.json に残す。
@@ -359,12 +365,104 @@ for d, v in score.items():
         for k in range(4):
             w[k] += s[k]
 
+# ---- FT8 以外のモードの「いま」（2026-12-28 追加）
+MODE_TOP = 12
+def _top(cells):
+    out = {}
+    for band, d in cells.items():
+        rows = []
+        for i, x in d.items():
+            name, km = ent_info(i)
+            if name is None:
+                continue
+            r = {'e': i, 'name': name, 'km': km, 'n': x['n'], 'last': x['last'].strftime('%Y-%m-%dT%H:%MZ')}
+            if 'sk' in x:
+                r['sk'] = x['sk']
+            if x.get('snr') is not None:
+                r['snr'] = x['snr']
+            rows.append(r)
+        if rows:
+            rows.sort(key=lambda r: -r['km'])
+            out[band] = {'n': len(rows), 'top': rows[:MODE_TOP]}
+    return out
+
+def read_rbn(t0, t1):
+    """RBN の抜き取り（rbn_collect.py）の記録。向き（tx・rx・bcn）ごとに {band: {cty番号: {n, sk, snr, last}}}"""
+    cells = {'tx': {}, 'rx': {}, 'bcn': {}}
+    sids = set()
+    day = t0.date()
+    while day <= t1.date():
+        for path in sorted(glob.glob(os.path.join(BASE, 'rbn', f'{day:%Y}', f'{day:%m}', f'{day:%d}', '*.csv.gz'))):
+            try:
+                with gzip.open(path, 'rt', encoding='utf-8') as f:
+                    for r in csv.DictReader(f):
+                        st = sample_time(r.get('sample_id', ''))
+                        if not st or st < t0 or st >= t1:
+                            continue
+                        sids.add(r['sample_id'])
+                        try:
+                            i, n = int(r['dx_ent']), int(r.get('n_reports') or 0)
+                        except (TypeError, ValueError):
+                            continue
+                        if i == JAPAN or r.get('band') not in BANDS:
+                            continue
+                        k = 'rx' if r.get('dir') == 'RX' else ('bcn' if r.get('kind') in ('NCDXF', 'BEACON') else 'tx')
+                        x = cells[k].setdefault(r['band'], {}).setdefault(i, {'n': 0, 'sk': 0, 'snr': None, 'last': st})
+                        x['n'] += n
+                        try:   # 聞き取った局の数（1回の抜き取りでの最大）
+                            x['sk'] = max(x['sk'], int(r.get('n_dx') or 0))
+                        except ValueError:
+                            pass
+                        try:
+                            v = float(r.get('snr_p90') or '')
+                            x['snr'] = v if x['snr'] is None else max(x['snr'], v)
+                        except ValueError:
+                            pass
+                        if st > x['last']:
+                            x['last'] = st
+            except OSError:
+                continue
+        day += timedelta(days=1)
+    return cells, len(sids)
+
+def read_spots_mode(t0, t1, mode):
+    """DXクラスターの日本の局のスポットのうち、モードが mode のもの。{band: {cty番号: {n, last}}}"""
+    out = {}
+    for path in sorted(glob.glob(os.path.join(BASE, 'cluster', '*.csv')))[-2:]:
+        try:
+            with open(path, encoding='utf-8') as f:
+                for r in csv.DictReader(f):
+                    if (r.get('mode') or '').upper() != mode:
+                        continue
+                    try:
+                        t = datetime.strptime(r['time_utc'], '%Y-%m-%d %H:%M').replace(tzinfo=timezone.utc)
+                        i = int(r['ent'])
+                    except (KeyError, ValueError):
+                        continue
+                    if t < t0 or t >= t1 or r.get('band') not in BANDS:
+                        continue
+                    x = out.setdefault(r['band'], {}).setdefault(i, {'n': 0, 'last': t})
+                    x['n'] += 1
+                    if t > x['last']:
+                        x['last'] = t
+        except OSError:
+            continue
+    return out
+
+rbn_cells, rbn_n = read_rbn(t_from, now + timedelta(minutes=1))
+modes = {
+    'CW': {'samples': rbn_n, 'since': '2026-12-28', 'tx': _top(rbn_cells['tx']), 'rx': _top(rbn_cells['rx']),
+           'bcn': _top(rbn_cells['bcn']), 'spot': _top(read_spots_mode(t_from, now + timedelta(minutes=1), 'CW'))},
+    'SSB': {'spot': _top(read_spots_mode(t_from, now + timedelta(minutes=1), 'SSB'))},
+}
+
 out = {
     'generated': now.strftime('%Y-%m-%d %H:%MZ'),
     'note': '日本の局が受信できた相手（PSK Reporter、20分ごとに8分間の抜き取り）。日本全体の記録で、個々の局で聞こえるとは限らない。',
     'recent': {'from': t_from.strftime('%H:%MZ'), 'to': now.strftime('%H:%MZ'), 'samples': nsamp, 'bands': recent},
     'outlook': {'hours': hours, 'days': SUM.get('days') if SUM else None, 'bands': outlook},
     'score7': week,
+    'modes': modes,
 }
 os.makedirs(SUMDIR, exist_ok=True)
 with open(OUT, 'w', encoding='utf-8') as f:

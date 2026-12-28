@@ -23,7 +23,7 @@ JA1BBE による、宇宙天気と HF 伝搬の関係を調べるための予備
 | ファイル | 役割 |
 |---|---|
 | sample_collect.py | 抜き取り（8分間）の受信と集計。部品は pskr_collect.py |
-| make_now.py | いまのまとめ（data/summary/now.json）：直近3時間の受信・3時間の見通し・採点 |
+| make_now.py | いまのまとめ（data/summary/now.json）：直近3時間の受信・3時間の見通し・採点。2026-12-28 から、CW（RBN・DXクラスター）と SSB（DXクラスター）の直近3時間も |
 | cluster_collect.py | DX Summit の最新500件から、日本の局のスポットを記録 |
 | rbn_collect.py | Reverse Beacon Network の CW のスポットを、PSK Reporter と同じ8分間に受け取り、日本の局に関わるものを記録（2026-12-28 から） |
 | gfz_collect.py | GFZ の Kp・ap・Ap・F10.7、国際静穏日・擾乱日の取り込み |
@@ -64,7 +64,7 @@ workflow_dispatch で起動しています。ワークフローに書いてあ�
 | spacewx/YYYY-MM.csv | NOAA SWPC の宇宙天気の1時間ごとの値（後から届いた値で埋め直す） |
 | gfz/kp/YYYY.csv | GFZ の Kp・ap（3時間ごと8個）、Ap、F10.7（観測値・調整値）、Bartels 自転番号と日目、確定の印（1日1行） |
 | gfz/qd/QD_daysYYYY.txt | 国際静穏日・擾乱日（GFZ 配布のまま） |
-| cluster/YYYY-MM.csv | DXクラスターの日本の局のスポット。時刻（分まで）、バンド、相手のエンティティ、スポットした局のコールエリア、LP・SP・SKEW の印、モード（推定） |
+| cluster/YYYY-MM.csv | DXクラスターの日本の局のスポット。時刻（分まで）、バンド、相手のエンティティ、スポットした局のコールエリア、LP・SP・SKEW の印、モード（コメントから。なければ FT8 の周波数か、2026-12-28 からは CW・SSB の周波数の区分から推定） |
 | cluster/seen.txt | 同じスポットを二重に数えないための印（内容から作った短いハッシュ。直近2日分） |
 | summary/paths.json | 実績の集計（直近28日間。相手のエンティティ・グリッド大区画 × バンド × 時刻） |
 | summary/lowband.json | ローバンドのグレイラインの窓と、遠距離の強い受信の日ごとの記録（直近28日間） |

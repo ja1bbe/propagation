@@ -103,12 +103,26 @@ def band_of(khz):
     return None
 
 
+# コメントにモードがなく、FT8 の周波数でもないときに、周波数の区分からモードを推定する（2026-12-28 追加。
+# 160m は CW と SSB が入り混じるので推定しない。区分の境目に近いものは推定しない）
+CW_SEG = [(3500, 3530), (7000, 7035), (10100, 10130), (14000, 14065), (18068, 18095), (21000, 21065),
+          (24890, 24915), (28000, 28065), (50000, 50090)]
+SSB_SEG = [(3600, 3800), (7100, 7300), (14150, 14350), (18120, 18168), (21200, 21450), (24940, 24990),
+           (28300, 29700), (50120, 50300)]
+
+
 def mode_of(khz, comment):
     c = comment.upper()
     for m in ('FT8', 'FT4', 'CW', 'SSB', 'RTTY'):
         if m in c:
             return m
-    return 'FT8' if any(0 <= khz - d <= 3.0 for d in FT8_DIALS) else ''
+    if any(0 <= khz - d <= 3.0 for d in FT8_DIALS):
+        return 'FT8'
+    if any(lo <= khz <= hi for lo, hi in CW_SEG):
+        return 'CW'
+    if any(lo <= khz <= hi for lo, hi in SSB_SEG):
+        return 'SSB'
+    return ''
 
 
 def main():
