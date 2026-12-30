@@ -384,6 +384,8 @@ def _top(cells):
         if rows:
             rows.sort(key=lambda r: -r['km'])
             out[band] = {'n': len(rows), 'top': rows[:MODE_TOP]}
+            if len(rows) > MODE_TOP:   # 上位に入らなかった近い相手の名前（CW ナウキャストの印に使う。2026-12-30 追加）
+                out[band]['more'] = [r['name'] for r in rows[MODE_TOP:]]
     return out
 
 def read_rbn(t0, t1):
