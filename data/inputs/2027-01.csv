@@ -1,0 +1,2 @@
+taken_utc,sample_id,kp,kp_time,bz,bt,speed,density,rtsw_time,bz_min30,bz_mean30,proton10,proton_time,xray,xray_time,xray_max60,f107,f107_time,r_scale,s_scale,g_scale,fof2,hf,hf2,spread_f,iono_time,sw_disturbed,sw_g1
+2027-01-01 00:10:23,202701010002,2.33,2026-12-31 21:00,3.4,5.37,683.2,2.1,2027-01-01 00:06,-2.39,2.94,0.512,2027-01-01 00:00,5.9e-07,2027-01-01 00:06,2.01e-06,113.0,2026-12-31 20:00,0,0,0,2.98,262.0,,0,2026-12-31 11:30,1,0
