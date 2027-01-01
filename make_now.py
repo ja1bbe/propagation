@@ -26,6 +26,12 @@
            比較のため、「直近3時間に受信できたものは、次の3時間にも受信できる」という単純な見込み（持続）も
            同じように採点する。日ごとの合計を data/summary/outlook_score.json に残す。
 
+  muf1   ：電波で測る 1 ホップの MUF（2027-01-01 追加）。日本から 800〜3,500 km（F 層で 1 回反射する距離）の相手と、
+           FT8 で届いている（受信・送信のどちらでも、報告 2 件以上）いちばん高いバンドの周波数 [MHz]。
+           反射点は日本から 400〜1,750 km の上空なので、日本の近くの電離層の濃さの目安になる。抜き取りごとに記録し
+           （data/summary/muf1_hist.json、35日分）、直近28日間の同じ時間帯（日本時間）の中央値と比べる。
+           10m（28MHz）より上は調べないので、昼の「28」は「28MHz 以上」の意味。
+
 「まれ」：直近28日間の集計で、そのエンティティ×バンドの受信の割合（24時間分）の合計が小さいもの
          （1時間ごとの割合を 0〜10 で表した値の合計が 4 以下、または記録なし）。
          DXCC として珍しいという意味ではなく、「最近の日本の記録ではまれ」という意味。
@@ -458,6 +464,122 @@ modes = {
     'SSB': {'spot': _top(read_spots_mode(t_from, now + timedelta(minutes=1), 'SSB'))},
 }
 
+# ---- 電波で測る 1 ホップの MUF（muf1）
+MUF_HIST = os.path.join(SUMDIR, 'muf1_hist.json')
+MUF_BANDS = {'40m': 7, '30m': 10, '20m': 14, '17m': 18, '15m': 21, '12m': 24, '10m': 28}
+JA_AREA = {'1': (35.7, 139.7), '2': (35.0, 137.0), '3': (34.7, 135.5), '4': (34.4, 132.5), '5': (33.6, 133.5),
+           '6': (32.8, 130.7), '7': (39.0, 140.9), '8': (43.1, 141.4), '9': (36.6, 136.6), '0': (37.4, 138.6)}
+# 国が広いところは、相手のグリッドの大区画（フィールド）の中心で距離を測る
+BIG_ENT = {'China', 'Asiatic Russia', 'European Russia', 'United States', 'Canada', 'Australia', 'Brazil',
+           'Kazakhstan', 'India', 'Mongolia', 'Indonesia', 'Argentina'}
+HOP = (800, 3500)
+
+def _field_pos(f):
+    f = (f or '').strip().upper()
+    if len(f) < 2 or not ('A' <= f[0] <= 'R' and 'A' <= f[1] <= 'R'):
+        return None
+    return ((ord(f[1]) - 65) * 10 - 90 + 5, (ord(f[0]) - 65) * 20 - 180 + 10)
+
+def muf1_scan(t0):
+    """t0 以降の抜き取りについて、1 ホップの距離で届いたバンドごとの報告数を数える。{sid: {band: 件数}}"""
+    res = {}
+    if not CTY:
+        return res
+    day = t0.date()
+    while day <= now.date():
+        for path in sorted(glob.glob(os.path.join(BASE, 'pskr', f'{day:%Y}', f'{day:%m}', f'{day:%d}', '*.csv.gz'))):
+            name = os.path.basename(path)[:4]
+            try:
+                ft = datetime(day.year, day.month, day.day, int(name[:2]), int(name[2:]), tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if ft < t0 - timedelta(minutes=20):
+                continue
+            with gzip.open(path, 'rt', encoding='utf-8') as f:
+                for r in csv.DictReader(f):
+                    sid = r.get('sample_id', '')
+                    st = sample_time(sid)
+                    if not st or st < t0:
+                        continue
+                    c = res.setdefault(sid, {})
+                    if r.get('mode') != 'FT8' or r.get('band') not in MUF_BANDS:
+                        continue
+                    a = JA_AREA.get((r.get('ja_area') or '').strip())
+                    try:
+                        i = adif.get(int(r['dx_dxcc']))
+                    except (TypeError, ValueError):
+                        continue
+                    if not a or i is None or i == JAPAN or i >= len(CTY['ent']):
+                        continue
+                    e = CTY['ent'][i]
+                    pos = _field_pos(r.get('dx_field')) if e[0] in BIG_ENT else (e[1], e[2])
+                    if not pos:
+                        continue
+                    if not (HOP[0] <= dist_km(a, pos) <= HOP[1]):
+                        continue
+                    try:
+                        n = int(r.get('n_reports') or 1)
+                    except ValueError:
+                        n = 1
+                    c[r['band']] = c.get(r['band'], 0) + n
+        day += timedelta(days=1)
+    return res
+
+def muf_of(c):
+    ok = [MUF_BANDS[b] for b, n in c.items() if n >= 2]
+    return max(ok) if ok else 0
+
+def muf1():
+    hist = load_json(MUF_HIST, {})
+    if hist:
+        last = max(sample_time(k) for k in hist if sample_time(k)) or (now - timedelta(days=29))
+        t0 = last - timedelta(minutes=30)
+    else:
+        t0 = now - timedelta(days=29)          # 初めて動くときだけ、28日分をさかのぼって数える
+    for sid, c in muf1_scan(t0).items():
+        hist[sid] = [muf_of(c), {b: n for b, n in c.items() if n >= 2}]
+    cut = (now - timedelta(days=35)).strftime('%Y%m%d%H%M')
+    hist = {k: v for k, v in hist.items() if k >= cut}
+    with open(MUF_HIST, 'w', encoding='utf-8') as f:
+        json.dump(hist, f, separators=(',', ':'))
+    if not hist:
+        return None
+    # 直近28日間の、日本時間の時間帯ごとの中央値
+    c28 = (now - timedelta(days=28)).strftime('%Y%m%d%H%M')
+    byh = {}
+    for k, v in hist.items():
+        if k < c28:
+            continue
+        h = (sample_time(k).hour + 9) % 24
+        byh.setdefault(h, []).append(v[0])
+    med = []
+    for h in range(24):
+        a = sorted(byh.get(h, []))
+        med.append(a[len(a) // 2] if len(a) >= 10 else None)
+    keys = sorted(hist)
+    lk = keys[-1]
+    c24 = (now - timedelta(hours=24)).strftime('%Y%m%d%H%M')
+    recent = [[k, hist[k][0]] for k in keys if k >= c24]
+    # いまの状態：直近1時間（抜き取り3回）の中央値を、この時間帯の普段と比べる（バンドの段で）
+    steps = [0, 7, 10, 14, 18, 21, 24, 28]
+    last3 = sorted(hist[k][0] for k in keys[-3:])
+    cur = last3[len(last3) // 2]
+    h = (sample_time(lk).hour + 9) % 24
+    state = None
+    if med[h] is not None:
+        d = steps.index(cur) - steps.index(med[h]) if cur in steps and med[h] in steps else 0
+        state = 'high' if d >= 1 else 'low' if d <= -1 else 'normal'
+        if med[h] == 28 and cur == 28:
+            state = 'normal'                   # 昼は 28MHz で頭打ちになるので、「高い」は判定しない
+    return {'sid': lk, 'mhz': hist[lk][0], 'bands': hist[lk][1], 'cur1h': cur, 'state': state,
+            'median_hour': med, 'recent': recent, 'hop_km': list(HOP), 'top': 28}
+
+try:
+    MUF1 = muf1()
+except Exception as e:
+    print('muf1 を作れませんでした：', e)
+    MUF1 = None
+
 out = {
     'generated': now.strftime('%Y-%m-%d %H:%MZ'),
     'note': '日本の局が受信できた相手（PSK Reporter、20分ごとに8分間の抜き取り）。日本全体の記録で、個々の局で聞こえるとは限らない。',
@@ -465,6 +587,7 @@ out = {
     'outlook': {'hours': hours, 'days': SUM.get('days') if SUM else None, 'bands': outlook},
     'score7': week,
     'modes': modes,
+    'muf1': MUF1,
 }
 os.makedirs(SUMDIR, exist_ok=True)
 with open(OUT, 'w', encoding='utf-8') as f:
@@ -473,4 +596,5 @@ with open(HIST, 'w', encoding='utf-8') as f:
     json.dump(keep, f, separators=(',', ':'))
 with open(SCORE, 'w', encoding='utf-8') as f:
     json.dump(score, f, separators=(',', ':'))
+print('1ホップの MUF：', (MUF1 or {}).get('mhz'), 'MHz', (MUF1 or {}).get('state'))
 print(f"直近3時間：抜き取り{nsamp}回、{sum(v['n'] for v in recent.values())} エンティティ×バンド。見通し：{len(outlook)}バンド。採点の窓：{len(keep)}")
